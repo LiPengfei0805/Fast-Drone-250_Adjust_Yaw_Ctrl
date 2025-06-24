@@ -1,0 +1,17 @@
+<launch>
+    <node pkg="cola" type="odom_transformer_mavimu" name="odom_transformer_mavimu" output="screen">
+        <!-- odometry bias reference to uav center (unit: m m m degree) -->
+        <param name="bias_x" value="0.0" />
+        <param name="bias_y" value="0.0" />
+        <param name="bias_z" value="0.0" />
+        <param name="bias_pitch" value="0.0" />
+        <!-- input topic remap /vins_estimator/imu_propagate or /vins_estimator/odometry-->
+        <param name="extrinsic_topic" value="/vins_estimator/extrinsic" />
+        <param name="odom_topic" value="/vins_estimator/imu_propagate" />
+    </node>
+
+    <!-- <node name="cola_rvizvisualisation" pkg="rviz" type="rviz" output="log" args="-d $(find cola)/config/cola_rviz.rviz" /> -->
+    <arg name="config_path" value="$(find vins)/../config/d455/d455_stereo_mavimu_config.yaml" />
+    <node pkg="vins" type="vins_node" name="vins_estimator" args="$(arg config_path)" output="screen" />
+
+</launch>

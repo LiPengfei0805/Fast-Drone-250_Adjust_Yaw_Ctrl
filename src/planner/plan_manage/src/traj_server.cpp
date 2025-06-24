@@ -5,6 +5,7 @@
 #include "std_msgs/Empty.h"
 #include "visualization_msgs/Marker.h"
 #include <ros/ros.h>
+#include <std_msgs/Int32.h>
 
 ros::Publisher pos_cmd_pub;
 
@@ -21,8 +22,14 @@ ros::Time start_time_;
 int traj_id_;
 
 // yaw control
-double last_yaw_, last_yaw_dot_;
+double last_yaw_;
+double last_yaw_dot_;
 double time_forward_;
+int pre_state = 0;
+int current_state = 0;
+bool new_plan = false;
+Eigen::Vector3d odom_pos, odom_vel, odom_acc;
+Eigen::Quaterniond odom_orient;
 
 void bsplineCallback(traj_utils::BsplineConstPtr msg)
 {
@@ -68,6 +75,12 @@ void bsplineCallback(traj_utils::BsplineConstPtr msg)
   receive_traj_ = true;
 }
 
+double fromQuaternion2yaw(Eigen::Quaterniond q)
+{
+  double yaw = atan2(2 * (q.x()*q.y() + q.w()*q.z()), q.w()*q.w() + q.x()*q.x() - q.y()*q.y() - q.z()*q.z());
+  return yaw;
+}
+
 std::pair<double, double> calculate_yaw(double t_cur, Eigen::Vector3d &pos, ros::Time &time_now, ros::Time &time_last)
 {
   constexpr double PI = 3.1415926;
@@ -77,9 +90,20 @@ std::pair<double, double> calculate_yaw(double t_cur, Eigen::Vector3d &pos, ros:
   double yaw = 0;
   double yawdot = 0;
 
+  if (new_plan == true)
+  {
+    ROS_ERROR("after adjust orientation");
+    new_plan = false;
+    last_yaw_ = fromQuaternion2yaw(odom_orient);
+  }
+  
+
   Eigen::Vector3d dir = t_cur + time_forward_ <= traj_duration_ ? traj_[0].evaluateDeBoorT(t_cur + time_forward_) - pos : traj_[0].evaluateDeBoorT(traj_duration_) - pos;
   double yaw_temp = dir.norm() > 0.1 ? atan2(dir(1), dir(0)) : last_yaw_;
-  double max_yaw_change = YAW_DOT_MAX_PER_SEC * (time_now - time_last).toSec();
+
+  ROS_WARN_THROTTLE(0.25, "yaw_goal = %f, last_yaw_ = %f", yaw_temp, last_yaw_);
+
+  double max_yaw_change = 0.8 * YAW_DOT_MAX_PER_SEC * (time_now - time_last).toSec();
   if (yaw_temp - last_yaw_ > PI)
   {
     if (yaw_temp - last_yaw_ - 2 * PI < -max_yaw_change)
@@ -180,7 +204,7 @@ void cmdCallback(const ros::TimerEvent &e)
     acc = traj_[2].evaluateDeBoorT(t_cur);
 
     /*** calculate yaw ***/
-    yaw_yawdot = calculate_yaw(t_cur, pos, time_now, time_last);
+    yaw_yawdot = calculate_yaw(t_cur, pos, time_now, time_last);        //pos对应的是当前t_cur时刻的规划出的期望偏航角和偏航角速度
     /*** calculate yaw ***/
 
     double tf = min(traj_duration_, t_cur + 2.0);
@@ -223,11 +247,65 @@ void cmdCallback(const ros::TimerEvent &e)
   cmd.acceleration.z = acc(2);
 
   cmd.yaw = yaw_yawdot.first;
+
+  // static int time_for_test = 0;
+  // int deg = time_for_test % 360;
+  // cmd.yaw = -3.1415926 + (deg / 180.0) * 3.1415926;
+  // time_for_test++;
+  
+  
   cmd.yaw_dot = yaw_yawdot.second;
+  // cmd.yaw_dot = 0.01;     //具体的偏航控制是在这里执行
+  ROS_WARN_THROTTLE(0.25, "Yaw = %f, Yaw_Rat = %f", cmd.yaw, cmd.yaw_dot);
+  // ROS_WARN_THROTTLE(0.5, "Yaw = %f", cmd.yaw);
+
 
   last_yaw_ = cmd.yaw;
 
   pos_cmd_pub.publish(cmd);
+  // ROS_WARN_THROTTLE(0.25, "ROBOT_Pos = %f, %f, %f", cmd.position.x, cmd.position.x, cmd.position.x);
+  // ROS_WARN_THROTTLE(1, "ROBOT_Pos has publish in traj_server");
+}
+
+void fsmStateCallback(const std_msgs::Int32::ConstPtr& msg)
+{
+  current_state = msg->data;      //0-7分别对应{"INIT", "WAIT_TARGET", "GEN_NEW_TRAJ", "REPLAN_TRAJ", "EXEC_TRAJ", "EMERGENCY_STOP", "SEQUENTIAL_START"}
+  // if (current_state == 2)
+    // ROS_WARN_THROTTLE(0.1, "pre_state = %d, current_state = %d", pre_state, current_state);
+  if (pre_state == 1 && pre_state != current_state)
+  {
+    new_plan = true;
+    ROS_ERROR("after adjust orientation");
+  }
+  
+
+  if (pre_state != current_state)
+  {
+    pre_state = current_state;
+    
+  }
+  // 根据 current_state 执行相应操作
+}
+
+void odometryCallback(const nav_msgs::OdometryConstPtr &msg)
+{
+  odom_pos(0) = msg->pose.pose.position.x;
+  odom_pos(1) = msg->pose.pose.position.y;
+  odom_pos(2) = msg->pose.pose.position.z;
+
+  odom_vel(0) = msg->twist.twist.linear.x;
+  odom_vel(1) = msg->twist.twist.linear.y;
+  odom_vel(2) = msg->twist.twist.linear.z;
+
+  //odom_acc_ = estimateAcc( msg );
+
+  odom_orient.w() = msg->pose.pose.orientation.w;
+  odom_orient.x() = msg->pose.pose.orientation.x;
+  odom_orient.y() = msg->pose.pose.orientation.y;
+  odom_orient.z() = msg->pose.pose.orientation.z;
+
+  // ROS_ERROR("TRAJ HAVE ODOM");
+  // have_odom_ = true;
 }
 
 int main(int argc, char **argv)
@@ -237,6 +315,10 @@ int main(int argc, char **argv)
   ros::NodeHandle nh("~");
 
   ros::Subscriber bspline_sub = nh.subscribe("planning/bspline", 10, bsplineCallback);
+
+  ros::Subscriber fsm_state_sub = nh.subscribe("fsm_exec_state", 10, fsmStateCallback);     //订阅当前状态机状态
+
+  ros::Subscriber odom_sub = nh.subscribe("odom_world", 1, odometryCallback);     //订阅odom
 
   pos_cmd_pub = nh.advertise<quadrotor_msgs::PositionCommand>("/position_cmd", 50);
 

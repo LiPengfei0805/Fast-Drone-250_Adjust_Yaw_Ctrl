@@ -50,100 +50,104 @@ namespace ego_planner
                                         Eigen::Vector3d start_acc, Eigen::Vector3d local_target_pt,
                                         Eigen::Vector3d local_target_vel, bool flag_polyInit, bool flag_randomPolyTraj)
   {
-    static int count = 0;
-    printf("\033[47;30m\n[drone %d replan %d]==============================================\033[0m\n", pp_.drone_id, count++);
+    static int count = 0;     //只初始化一次，所以再被多次调用该函数时，终端打印出的replan次数是累加的
+    printf("\033[47;30m\n[drone %d replan %d]==============================================\033[0m\n", pp_.drone_id, count++);    //打印输出[drone 0 replan 11]==============================================
     // cout.precision(3);
     // cout << "start: " << start_pt.transpose() << ", " << start_vel.transpose() << "\ngoal:" << local_target_pt.transpose() << ", " << local_target_vel.transpose()
     //      << endl;
 
-    if ((start_pt - local_target_pt).norm() < 0.2)
+    if ((start_pt - local_target_pt).norm() < 0.2)      //起点和终点距离小于0.2m，判定为抵达终点，return退出
     {
       cout << "Close to goal" << endl;
       continous_failures_count_++;
       return false;
     }
 
-    bspline_optimizer_->setLocalTargetPt(local_target_pt);
+    bspline_optimizer_->setLocalTargetPt(local_target_pt);    //B样条优化，设定局部目标点
 
     ros::Time t_start = ros::Time::now();
     ros::Duration t_init, t_opt, t_refine;
 
-    /*** STEP 1: INIT ***/
-    double ts = (start_pt - local_target_pt).norm() > 0.1 ? pp_.ctrl_pt_dist / pp_.max_vel_ * 1.5 : pp_.ctrl_pt_dist / pp_.max_vel_ * 5; // pp_.ctrl_pt_dist / pp_.max_vel_ is too tense, and will surely exceed the acc/vel limits
+    /*** STEP 1: INIT ***/        //replan初始化
+    double ts = (start_pt - local_target_pt).norm() > 0.1 ? pp_.ctrl_pt_dist / pp_.max_vel_ * 1.5 : pp_.ctrl_pt_dist / pp_.max_vel_ * 5; // pp_.ctrl_pt_dist / pp_.max_vel_ is too tense, and will surely exceed the acc/vel limits   像是一个时间
+                                                        //pp_.ctrl_pt_dist 为xml中的control_points_distance变量，其中赋值为0.4
+                                                        //求解出一个控制点距离与最大速度比值的缩放时间变量，作为一个时间参量用于后续的计算
     vector<Eigen::Vector3d> point_set, start_end_derivatives;
     static bool flag_first_call = true, flag_force_polynomial = false;
     bool flag_regenerate = false;
     do
     {
-      point_set.clear();
-      start_end_derivatives.clear();
+      point_set.clear();      //清除路径点序列
+      start_end_derivatives.clear();        //清除初末端导数
       flag_regenerate = false;
 
-      if (flag_first_call || flag_polyInit || flag_force_polynomial /*|| ( start_pt - local_target_pt ).norm() < 1.0*/) // Initial path generated from a min-snap traj by order.
+      if (flag_first_call || flag_polyInit || flag_force_polynomial /*|| ( start_pt - local_target_pt ).norm() < 1.0*/) // Initial path generated from a min-snap traj by order.    通过minimum-snap生成初始路径
       {
-        flag_first_call = false;
-        flag_force_polynomial = false;
+        flag_first_call = false;            
+        flag_force_polynomial = false;        //强制执行多项式重规划
 
-        PolynomialTraj gl_traj;
+        PolynomialTraj gl_traj;     //多项式轨迹
 
-        double dist = (start_pt - local_target_pt).norm();
-        double time = pow(pp_.max_vel_, 2) / pp_.max_acc_ > dist ? sqrt(dist / pp_.max_acc_) : (dist - pow(pp_.max_vel_, 2) / pp_.max_acc_) / pp_.max_vel_ + 2 * pp_.max_vel_ / pp_.max_acc_;
+        double dist = (start_pt - local_target_pt).norm();        //起始点和局部目标点的距离
+        double time = pow(pp_.max_vel_, 2) / pp_.max_acc_ > dist ? sqrt(dist / pp_.max_acc_) : (dist - pow(pp_.max_vel_, 2) / pp_.max_acc_) / pp_.max_vel_ + 2 * pp_.max_vel_ / pp_.max_acc_;     
+                //预估起始点到局部目标点的时间
 
-        if (!flag_randomPolyTraj)
+        if (!flag_randomPolyTraj)     //如果不是随机生成多项式轨迹
         {
-          gl_traj = PolynomialTraj::one_segment_traj_gen(start_pt, start_vel, start_acc, local_target_pt, local_target_vel, Eigen::Vector3d::Zero(), time);
+          gl_traj = PolynomialTraj::one_segment_traj_gen(start_pt, start_vel, start_acc, local_target_pt, local_target_vel, Eigen::Vector3d::Zero(), time);  //生成一段多项式轨迹
         }
-        else
+        else      //如果是随机生成多项式轨迹
         {
-          Eigen::Vector3d horizen_dir = ((start_pt - local_target_pt).cross(Eigen::Vector3d(0, 0, 1))).normalized();
-          Eigen::Vector3d vertical_dir = ((start_pt - local_target_pt).cross(horizen_dir)).normalized();
-          Eigen::Vector3d random_inserted_pt = (start_pt + local_target_pt) / 2 +
+          Eigen::Vector3d horizen_dir = ((start_pt - local_target_pt).cross(Eigen::Vector3d(0, 0, 1))).normalized();      //在 xy 平面内的一个“水平干扰方向”
+          Eigen::Vector3d vertical_dir = ((start_pt - local_target_pt).cross(horizen_dir)).normalized();        //垂直方向（可认为是竖直扰动方向）
+                                                                                                      //(horizen_dir, vertical_dir) 构成了在路径方向正交的二维扰动空间
+          Eigen::Vector3d random_inserted_pt = (start_pt + local_target_pt) / 2 +           //生成一个 随机扰动的插值点,扰动方向和大小依据空间关系与失败次数进行调控
                                                (((double)rand()) / RAND_MAX - 0.5) * (start_pt - local_target_pt).norm() * horizen_dir * 0.8 * (-0.978 / (continous_failures_count_ + 0.989) + 0.989) +
                                                (((double)rand()) / RAND_MAX - 0.5) * (start_pt - local_target_pt).norm() * vertical_dir * 0.4 * (-0.978 / (continous_failures_count_ + 0.989) + 0.989);
           Eigen::MatrixXd pos(3, 3);
-          pos.col(0) = start_pt;
-          pos.col(1) = random_inserted_pt;
-          pos.col(2) = local_target_pt;
+          pos.col(0) = start_pt;                //第一列是起点
+          pos.col(1) = random_inserted_pt;      //第二列是随机插入的节点
+          pos.col(2) = local_target_pt;         //第三列是局部目标点
           Eigen::VectorXd t(2);
-          t(0) = t(1) = time / 2;
-          gl_traj = PolynomialTraj::minSnapTraj(pos, start_vel, local_target_vel, start_acc, Eigen::Vector3d::Zero(), t);
+          t(0) = t(1) = time / 2;       //时间的第一个和第二个元素均等于起点到局部目标点预估时间的一半，用于计算插值点的时空状态，即初步认为插值点在时间上均分了起点和局部目标点
+          gl_traj = PolynomialTraj::minSnapTraj(pos, start_vel, local_target_vel, start_acc, Eigen::Vector3d::Zero(), t);   //通过minimum snap生成‘起点-插值点-局部目标点’之间的多项式轨迹
         }
 
         double t;
         bool flag_too_far;
-        ts *= 1.5; // ts will be divided by 1.5 in the next
+        ts *= 1.5; // ts will be divided by 1.5 in the next         //后续还会除以1.5
         do
         {
           ts /= 1.5;
-          point_set.clear();
+          point_set.clear();        //清除路径点序列
           flag_too_far = false;
-          Eigen::Vector3d last_pt = gl_traj.evaluate(0);
+          Eigen::Vector3d last_pt = gl_traj.evaluate(0);      //评估轨迹，并最终返回一个评估当前时刻的轨迹的当前位置，这里last_pt应该对应的是起始点的评估位置
           for (t = 0; t < time; t += ts)
           {
-            Eigen::Vector3d pt = gl_traj.evaluate(t);
-            if ((last_pt - pt).norm() > pp_.ctrl_pt_dist * 1.5)
+            Eigen::Vector3d pt = gl_traj.evaluate(t);       //评估t时刻的位置
+            if ((last_pt - pt).norm() > pp_.ctrl_pt_dist * 1.5)       //如果起点和当前t时刻对应位置的距离超出'相邻b样条控制点之间的距离'
             {
-              flag_too_far = true;
+              flag_too_far = true;      //距离较远为‘真’
               break;
             }
-            last_pt = pt;
-            point_set.push_back(pt);
+            last_pt = pt;               //起点更新为t时刻对应的位置
+            point_set.push_back(pt);    //将t时刻的路径点放到节点序列中
           }
-        } while (flag_too_far || point_set.size() < 7); // To make sure the initial path has enough points.
-        t -= ts;
-        start_end_derivatives.push_back(gl_traj.evaluateVel(0));
-        start_end_derivatives.push_back(local_target_vel);
-        start_end_derivatives.push_back(gl_traj.evaluateAcc(0));
-        start_end_derivatives.push_back(gl_traj.evaluateAcc(t));
+        } while (flag_too_far || point_set.size() < 7); // To make sure the initial path has enough points.     //确保初始化的路径有足够多的路径点，即所有的节点不能太远，同时要有七个及以上的节点进入节点序列中
+        t -= ts;      //更新时间t
+        start_end_derivatives.push_back(gl_traj.evaluateVel(0));      //初末端导数存储全局轨迹起点的估计速度
+        start_end_derivatives.push_back(local_target_vel);            //存储局部目标点的速度
+        start_end_derivatives.push_back(gl_traj.evaluateAcc(0));      //存储起始点的估计加速度
+        start_end_derivatives.push_back(gl_traj.evaluateAcc(t));      //存储t时刻的估计加速度
       }
-      else // Initial path generated from previous trajectory.
+      else // Initial path generated from previous trajectory.      //通过之前生成的路径进行replan
       {
 
         double t;
         double t_cur = (ros::Time::now() - local_data_.start_time_).toSec();
 
-        vector<double> pseudo_arc_length;
-        vector<Eigen::Vector3d> segment_point;
+        vector<double> pseudo_arc_length;      //伪弧长
+        vector<Eigen::Vector3d> segment_point;   
         pseudo_arc_length.push_back(0.0);
         for (t = t_cur; t < local_data_.duration_ + 1e-3; t += ts)
         {
@@ -207,7 +211,7 @@ namespace ego_planner
         start_end_derivatives.push_back(local_data_.acceleration_traj_.evaluateDeBoorT(t_cur));
         start_end_derivatives.push_back(Eigen::Vector3d::Zero());
 
-        if (point_set.size() > pp_.planning_horizen_ / pp_.ctrl_pt_dist * 3) // The initial path is unnormally too long!
+        if (point_set.size() > pp_.planning_horizen_ / pp_.ctrl_pt_dist * 3) // The initial path is unnormally too long!    //如果通过原先路径初始化的路径过长，则放开重新调用snap规划的标志位进行重规划
         {
           flag_force_polynomial = true;
           flag_regenerate = true;
@@ -289,7 +293,7 @@ namespace ego_planner
     UniformBspline pos = UniformBspline(ctrl_pts, 3, ts);
     pos.setPhysicalLimits(pp_.max_vel_, pp_.max_acc_, pp_.feasibility_tolerance_);
 
-    /*** STEP 3: REFINE(RE-ALLOCATE TIME) IF NECESSARY ***/
+    /*** STEP 3: REFINE(RE-ALLOCATE TIME) IF NECESSARY ***/       //重新分配控制点对应时间戳
     // Note: Only adjust time in single drone mode. But we still allow drone_0 to adjust its time profile.
     if (pp_.drone_id <= 0)
     {
@@ -377,7 +381,7 @@ namespace ego_planner
   bool EGOPlannerManager::planGlobalTrajWaypoints(const Eigen::Vector3d &start_pos, const Eigen::Vector3d &start_vel, const Eigen::Vector3d &start_acc,
                                                   const std::vector<Eigen::Vector3d> &waypoints, const Eigen::Vector3d &end_vel, const Eigen::Vector3d &end_acc)
   {
-
+    //2025.6.12 发现该函数没有被调用
     // generate global reference trajectory
 
     vector<Eigen::Vector3d> points;
@@ -454,8 +458,8 @@ namespace ego_planner
     return true;
   }
 
-  bool EGOPlannerManager::planGlobalTraj(const Eigen::Vector3d &start_pos, const Eigen::Vector3d &start_vel, const Eigen::Vector3d &start_acc,
-                                         const Eigen::Vector3d &end_pos, const Eigen::Vector3d &end_vel, const Eigen::Vector3d &end_acc)
+  bool EGOPlannerManager::planGlobalTraj(const Eigen::Vector3d &start_pos, const Eigen::Vector3d &start_vel, const Eigen::Vector3d &start_acc,      //全局规划时传入的加速度为0
+                                         const Eigen::Vector3d &end_pos, const Eigen::Vector3d &end_vel, const Eigen::Vector3d &end_acc)        //end_vel和end_acc均设为0
   {
 
     // generate global reference trajectory
@@ -463,50 +467,51 @@ namespace ego_planner
     vector<Eigen::Vector3d> points;
     points.push_back(start_pos);
     points.push_back(end_pos);
-
-    // insert intermediate points if too far
+    // ROS_ERROR("end_pos: x = %f, y = %f, z = %f", end_pos(0), end_pos(1), end_pos(2));     //同样是全局规划的终点
+    // insert intermediate points if too far      //如果两点之间太远则插入中间点
     vector<Eigen::Vector3d> inter_points;
     const double dist_thresh = 4.0;
 
     for (size_t i = 0; i < points.size() - 1; ++i)
     {
-      inter_points.push_back(points.at(i));
+      inter_points.push_back(points.at(i));     //把第points容器中第i个元素存入到inter_points中
       double dist = (points.at(i + 1) - points.at(i)).norm();
 
       if (dist > dist_thresh)
       {
-        int id_num = floor(dist / dist_thresh) + 1;
+        int id_num = floor(dist / dist_thresh) + 1;     //计算插值点数量
 
         for (int j = 1; j < id_num; ++j)
         {
           Eigen::Vector3d inter_pt =
-              points.at(i) * (1.0 - double(j) / id_num) + points.at(i + 1) * double(j) / id_num;
+              points.at(i) * (1.0 - double(j) / id_num) + points.at(i + 1) * double(j) / id_num;    //计算插值点对应的坐标
           inter_points.push_back(inter_pt);
         }
       }
     }
 
-    inter_points.push_back(points.back());
+    inter_points.push_back(points.back());    //把points末尾的向量元素存入到inter_points的末尾
 
-    // write position matrix
-    int pt_num = inter_points.size();
+    // write position matrix      //构建位置矩阵
+    int pt_num = inter_points.size();     //插值点的维度，包含了起点和终点
     Eigen::MatrixXd pos(3, pt_num);
     for (int i = 0; i < pt_num; ++i)
-      pos.col(i) = inter_points[i];
+      pos.col(i) = inter_points[i];         //把inter_points中记录的从起点到终点以及中间的插值点的坐标转移到pos变量中
 
     Eigen::Vector3d zero(0, 0, 0);
-    Eigen::VectorXd time(pt_num - 1);
+    Eigen::VectorXd time(pt_num - 1);       //每相邻两个节点之间构成的路径段数，例如起点、终点和插值点共6个，则可分为5段轨迹，这里的time记录了每小段轨迹所花费的最小时间
+    //Eigen::VectorXd 创建出来的向量默认就是按列方向堆叠的，即：Eigen::VectorXd 是一个 N×1 的列向量
     for (int i = 0; i < pt_num - 1; ++i)
     {
       time(i) = (pos.col(i + 1) - pos.col(i)).norm() / (pp_.max_vel_);
     }
 
-    time(0) *= 2.0;
+    time(0) *= 2.0;         //第一段轨迹花费的最小时间
     time(time.rows() - 1) *= 2.0;
 
     PolynomialTraj gl_traj;
-    if (pos.cols() >= 3)
-      gl_traj = PolynomialTraj::minSnapTraj(pos, start_vel, end_vel, start_acc, end_acc, time);
+    if (pos.cols() >= 3)      //如果总共的路径节点数大于等于三个
+      gl_traj = PolynomialTraj::minSnapTraj(pos, start_vel, end_vel, start_acc, end_acc, time);     //返回一个光滑的多段多项式轨迹
     else if (pos.cols() == 2)
       gl_traj = PolynomialTraj::one_segment_traj_gen(start_pos, start_vel, start_acc, end_pos, end_vel, end_acc, time(0));
     else

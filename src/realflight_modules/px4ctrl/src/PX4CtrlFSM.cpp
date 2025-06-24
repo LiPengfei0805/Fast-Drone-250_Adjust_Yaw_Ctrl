@@ -1,5 +1,6 @@
 #include "PX4CtrlFSM.h"
 #include <uav_utils/converters.h>
+#include <std_msgs/Int32.h>
 
 using namespace std;
 using namespace uav_utils;
@@ -222,7 +223,7 @@ void PX4CtrlFSM::process()
 
 	case AUTO_TAKEOFF:
 	{
-		if ((now_time - takeoff_land.toggle_takeoff_land_time).toSec() < AutoTakeoffLand_t::MOTORS_SPEEDUP_TIME) // Wait for several seconds to warn prople.
+		if ((now_time - takeoff_land.toggle_takeoff_land_time).toSec() < AutoTakeoffLand_t::MOTORS_SPEEDUP_TIME) // Wait for several seconds to warn people.		//等待几秒以提醒人们
 		{
 			des = get_rotor_speed_up_des(now_time);
 		}
@@ -237,7 +238,7 @@ void PX4CtrlFSM::process()
 		}
 		else
 		{
-			des = get_takeoff_land_des(param.takeoff_land.speed);
+			des = get_takeoff_land_des(param.takeoff_land.speed);			//处于自动起飞状态中，通过输入的速度，
 		}
 
 		break;
@@ -299,6 +300,12 @@ void PX4CtrlFSM::process()
 		break;
 	}
 
+	/*-------------------------发布状态机--------------------------*/		//add on 2025.6.24 by lpf
+	std_msgs::Int32 State_Machine_msg;
+	State_Machine_msg.data = static_cast<int>(state);
+	state_machine_pub.publish(State_Machine_msg);			//发布状态机
+	/*-------------------------发布状态机--------------------------*/	
+
 	// STEP2: estimate thrust model
 	if (state == AUTO_HOVER || state == CMD_CTRL)
 	{
@@ -310,11 +317,12 @@ void PX4CtrlFSM::process()
 	// STEP3: solve and update new control commands
 	if (rotor_low_speed_during_land) // used at the start of auto takeoff
 	{
-		motors_idling(imu_data, u);
+		motors_idling(imu_data, u);				//电机怠速
 	}
 	else
 	{
-		debug_msg = controller.calculateControl(des, odom_data, imu_data, u);
+		//等待修改
+		debug_msg = controller.calculateControl(des, odom_data, imu_data, u);			//根据期望的位置和当前的定位信息计算所需的控制输出u
 		debug_msg.header.stamp = now_time;
 		debug_pub.publish(debug_msg);
 	}
@@ -324,9 +332,9 @@ void PX4CtrlFSM::process()
 	{
 		publish_bodyrate_ctrl(u, now_time);
 	}
-	else
+	else				//当前使用的控制策略是姿态控制
 	{
-		publish_attitude_ctrl(u, now_time);
+		publish_attitude_ctrl(u, now_time);				//将STEP3计算得到的控制输出u发布到PX4飞控中
 	}
 
 	// STEP5: Detect if the drone has landed
@@ -341,7 +349,7 @@ void PX4CtrlFSM::process()
 	takeoff_land_data.triggered = false;
 }
 
-void PX4CtrlFSM::motors_idling(const Imu_Data_t &imu, Controller_Output_t &u)
+void PX4CtrlFSM::motors_idling(const Imu_Data_t &imu, Controller_Output_t &u)		//怠速
 {
 	u.q = imu.q;
 	u.bodyrates = Eigen::Vector3d::Zero();
@@ -365,7 +373,7 @@ void PX4CtrlFSM::land_detector(const State_t state, const Desired_State_t &des, 
 
 	// land_detector parameters
 	constexpr double POSITION_DEVIATION_C = -0.5; // Constraint 1: target position below real position for POSITION_DEVIATION_C meters.
-	constexpr double VELOCITY_THR_C = 0.1;		  // Constraint 2: velocity below VELOCITY_MIN_C m/s.
+	constexpr double VELOCITY_THR_C = 0.1;		  // Constraint 2: velocity below VELOCITY_MIN_C m/s.			//速度不超过最小控制速度
 	constexpr double TIME_KEEP_C = 3.0;			  // Constraint 3: Time(s) the Constraint 1&2 need to keep.
 
 	static ros::Time time_C12_reached; // time_Constraints12_reached
@@ -423,7 +431,7 @@ Desired_State_t PX4CtrlFSM::get_cmd_des()
 Desired_State_t PX4CtrlFSM::get_rotor_speed_up_des(const ros::Time now)
 {
 	double delta_t = (now - takeoff_land.toggle_takeoff_land_time).toSec();
-	double des_a_z = exp((delta_t - AutoTakeoffLand_t::MOTORS_SPEEDUP_TIME) * 6.0) * 7.0 - 7.0; // Parameters 6.0 and 7.0 are just heuristic values which result in a saticfactory curve.
+	double des_a_z = exp((delta_t - AutoTakeoffLand_t::MOTORS_SPEEDUP_TIME) * 6.0) * 7.0 - 7.0; // Parameters 6.0 and 7.0 are just heuristic values which result in a saticfactory curve.	//满意的曲线
 	if (des_a_z > 0.1)
 	{
 		ROS_ERROR("des_a_z > 0.1!, des_a_z=%f", des_a_z);
@@ -431,7 +439,7 @@ Desired_State_t PX4CtrlFSM::get_rotor_speed_up_des(const ros::Time now)
 	}
 
 	Desired_State_t des;
-	des.p = takeoff_land.start_pose.head<3>();
+	des.p = takeoff_land.start_pose.head<3>();		
 	des.v = Eigen::Vector3d::Zero();
 	des.a = Eigen::Vector3d(0, 0, des_a_z);
 	des.j = Eigen::Vector3d::Zero();
@@ -441,23 +449,23 @@ Desired_State_t PX4CtrlFSM::get_rotor_speed_up_des(const ros::Time now)
 	return des;
 }
 
-Desired_State_t PX4CtrlFSM::get_takeoff_land_des(const double speed)
+Desired_State_t PX4CtrlFSM::get_takeoff_land_des(const double speed)		//输入飞行速度
 {
-	ros::Time now = ros::Time::now();
-	double delta_t = (now - takeoff_land.toggle_takeoff_land_time).toSec() - (speed > 0 ? AutoTakeoffLand_t::MOTORS_SPEEDUP_TIME : 0); // speed > 0 means takeoff
+	ros::Time now = ros::Time::now();			//记录当前时间
+	double delta_t = (now - takeoff_land.toggle_takeoff_land_time).toSec() - (speed > 0 ? AutoTakeoffLand_t::MOTORS_SPEEDUP_TIME : 0); // speed > 0 means takeoff		//代表了起飞/降落过程中已经过去的时间，扣除电机加速时间（如果是起飞的情况）
 	// takeoff_land.last_set_cmd_time = now;
 
 	// takeoff_land.start_pose(2) += speed * delta_t;
 
 	Desired_State_t des;
-	des.p = takeoff_land.start_pose.head<3>() + Eigen::Vector3d(0, 0, speed * delta_t);
-	des.v = Eigen::Vector3d(0, 0, speed);
-	des.a = Eigen::Vector3d::Zero();
+	des.p = takeoff_land.start_pose.head<3>() + Eigen::Vector3d(0, 0, speed * delta_t);			//获取期望位置，计算方式为：初始位置，加上‘速度*时间’，从而获得推算出的当前位置
+	des.v = Eigen::Vector3d(0, 0, speed);				//获取期望速度
+	des.a = Eigen::Vector3d::Zero();				//期望加速度，设为0
 	des.j = Eigen::Vector3d::Zero();
-	des.yaw = takeoff_land.start_pose(3);
-	des.yaw_rate = 0.0;
+	des.yaw = takeoff_land.start_pose(3);			//获取期望偏航角，为初始偏航角
+	des.yaw_rate = 0.0;				//期望偏航角速度，设为0
 
-	return des;
+	return des;			//返回这个期望状态
 }
 
 void PX4CtrlFSM::set_hov_with_odom()
@@ -480,7 +488,7 @@ void PX4CtrlFSM::set_hov_with_rc()
 	hover_pose(3) += rc_data.ch[3] * param.max_manual_vel * delta_t * (param.rc_reverse.yaw ? 1 : -1);
 
 	if (hover_pose(2) < -0.3)
-		hover_pose(2) = -0.3;
+		hover_pose(2) = -0.3;			//限制最低高度定位
 
 	// if (param.print_dbg)
 	// {
@@ -495,10 +503,10 @@ void PX4CtrlFSM::set_hov_with_rc()
 
 void PX4CtrlFSM::set_start_pose_for_takeoff_land(const Odom_Data_t &odom)
 {
-	takeoff_land.start_pose.head<3>() = odom_data.p;
-	takeoff_land.start_pose(3) = get_yaw_from_quaternion(odom_data.q);
+	takeoff_land.start_pose.head<3>() = odom_data.p;				//记录当前时刻的里程计定位（x,y,z信息）
+	takeoff_land.start_pose(3) = get_yaw_from_quaternion(odom_data.q);		//记录当前时刻的偏航角
 
-	takeoff_land.toggle_takeoff_land_time = ros::Time::now();
+	takeoff_land.toggle_takeoff_land_time = ros::Time::now();		//记录当前切换自动起飞/降落的时间
 }
 
 bool PX4CtrlFSM::rc_is_received(const ros::Time &now_time)
@@ -573,6 +581,9 @@ void PX4CtrlFSM::publish_attitude_ctrl(const Controller_Output_t &u, const ros::
 
 	msg.thrust = u.thrust;
 
+	// ROS_ERROR_THROTTLE();
+
+
 	ctrl_FCU_pub.publish(msg);
 }
 
@@ -591,12 +602,12 @@ bool PX4CtrlFSM::toggle_offboard_mode(bool on_off)
 
 	if (on_off)
 	{
-		state_data.state_before_offboard = state_data.current_state;
-		if (state_data.state_before_offboard.mode == "OFFBOARD") // Not allowed
-			state_data.state_before_offboard.mode = "MANUAL";
+		state_data.state_before_offboard = state_data.current_state;						//记录当前未切换前的模式状态
+		if (state_data.state_before_offboard.mode == "OFFBOARD") // Not allowed				//如果当前已经是offboard模式，则不允许重复进入offboard模式
+			state_data.state_before_offboard.mode = "MANUAL";								//先将其切换到manual模式
 
-		offb_set_mode.request.custom_mode = "OFFBOARD";
-		if (!(set_FCU_mode_srv.call(offb_set_mode) && offb_set_mode.response.mode_sent))
+		offb_set_mode.request.custom_mode = "OFFBOARD";										//设置请求飞行模式为offboard模式
+		if (!(set_FCU_mode_srv.call(offb_set_mode) && offb_set_mode.response.mode_sent))	//如果通过ROS服务调用来请求切换飞行模式，且飞控成功接收并执行了模式切换请求，则成功切换
 		{
 			ROS_ERROR("Enter OFFBOARD rejected by PX4!");
 			return false;
@@ -604,7 +615,7 @@ bool PX4CtrlFSM::toggle_offboard_mode(bool on_off)
 	}
 	else
 	{
-		offb_set_mode.request.custom_mode = state_data.state_before_offboard.mode;
+		offb_set_mode.request.custom_mode = state_data.state_before_offboard.mode;			//切换到先前的模式
 		if (!(set_FCU_mode_srv.call(offb_set_mode) && offb_set_mode.response.mode_sent))
 		{
 			ROS_ERROR("Exit OFFBOARD rejected by PX4!");

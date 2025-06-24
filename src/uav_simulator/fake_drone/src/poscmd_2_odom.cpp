@@ -17,6 +17,7 @@ void rcvPosCmdCallBack(const quadrotor_msgs::PositionCommand cmd)
 {	
 	rcv_cmd = true;
 	_cmd    = cmd;
+	// ROS_WARN_THROTTLE(0.25, "ROBOT_Pos = %f, %f, %f", cmd.position.x, cmd.position.x, cmd.position.x);
 }
 
 void pubOdom()
@@ -30,6 +31,8 @@ void pubOdom()
 	    odom.pose.pose.position.x = _cmd.position.x;
 	    odom.pose.pose.position.y = _cmd.position.y;
 	    odom.pose.pose.position.z = _cmd.position.z;
+
+		// ROS_WARN_THROTTLE(1, "ROBOT_Pos = %f, %f, %f", _cmd.position.x, _cmd.position.x, _cmd.position.x);			//在这会发布控制指令cmd
 
 		Eigen::Vector3d alpha = Eigen::Vector3d(_cmd.acceleration.x, _cmd.acceleration.y, _cmd.acceleration.z) + 9.8*Eigen::Vector3d(0,0,1);
 		Eigen::Vector3d xC(cos(_cmd.yaw), sin(_cmd.yaw), 0);
@@ -54,6 +57,8 @@ void pubOdom()
 	    odom.twist.twist.angular.x = _cmd.acceleration.x;
 	    odom.twist.twist.angular.y = _cmd.acceleration.y;
 	    odom.twist.twist.angular.z = _cmd.acceleration.z;
+
+		// ROS_WARN_THROTTLE(1, "odom_Pos has publish in poscmd_2_odom");
 	}
 	else
 	{
@@ -73,6 +78,9 @@ void pubOdom()
 	    odom.twist.twist.angular.x = 0.0;
 	    odom.twist.twist.angular.y = 0.0;
 	    odom.twist.twist.angular.z = 0.0;
+
+
+		// ROS_WARN_THROTTLE(1, "odom_Pos has publish in poscmd_2_odom");
 	}
 
     _odom_pub.publish(odom);

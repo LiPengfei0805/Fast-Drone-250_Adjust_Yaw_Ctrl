@@ -1,6 +1,7 @@
 #include <ros/ros.h>
 #include "PX4CtrlFSM.h"
 #include <signal.h>
+#include <std_msgs/Int32.h>
 
 void mySigintHandler(int sig)
 {
@@ -11,7 +12,7 @@ void mySigintHandler(int sig)
 int main(int argc, char *argv[])
 {
     ros::init(argc, argv, "px4ctrl");
-    ros::NodeHandle nh("~");
+    ros::NodeHandle nh("~");        //创建一个NodeHandle对象，并指定私有命名空间~，使得该对象可以访问当前节点（例如/my_node）的私有参数和话题
 
     signal(SIGINT, mySigintHandler);
     ros::Duration(1.0).sleep();
@@ -78,6 +79,8 @@ int main(int argc, char *argv[])
 
     fsm.ctrl_FCU_pub = nh.advertise<mavros_msgs::AttitudeTarget>("/mavros/setpoint_raw/attitude", 10);
     fsm.traj_start_trigger_pub = nh.advertise<geometry_msgs::PoseStamped>("/traj_start_trigger", 10);
+
+    fsm.state_machine_pub = nh.advertise<std_msgs::Int32>("state_machine", 10);      //发布当前的状态机        add on 2025.6.24
 
     fsm.debug_pub = nh.advertise<quadrotor_msgs::Px4ctrlDebug>("/debugPx4ctrl", 10); // debug
 

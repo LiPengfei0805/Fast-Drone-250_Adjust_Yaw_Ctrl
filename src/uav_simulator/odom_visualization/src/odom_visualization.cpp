@@ -58,11 +58,14 @@ void odom_callback(const nav_msgs::Odometry::ConstPtr& msg)
   pose(1) = msg->pose.pose.position.y;
   pose(2) = msg->pose.pose.position.z;
   colvec q(4);
-
+  // ROS_ERROR_THROTTLE(0.5, "ROBOT_Pos = %f, %f, %f", pose(0), pose(1), pose(2));
   q(0)    = msg->pose.pose.orientation.w;
   q(1)    = msg->pose.pose.orientation.x;
   q(2)    = msg->pose.pose.orientation.y;
   q(3)    = msg->pose.pose.orientation.z;
+
+  // ROS_WARN_THROTTLE(1, "orientation = %f, %f, %f, %f", q(0), q(1), q(2), q(3));
+
   pose.rows(3,5) = R_to_ypr(quaternion_to_R(q));
   colvec vel(3);
 
@@ -335,12 +338,13 @@ void odom_callback(const nav_msgs::Odometry::ConstPtr& msg)
   meshROS.pose.position.x = msg->pose.pose.position.x;
   meshROS.pose.position.y = msg->pose.pose.position.y;
   meshROS.pose.position.z = msg->pose.pose.position.z;
-  q(0) = msg->pose.pose.orientation.w;
+  q(0) = msg->pose.pose.orientation.w;        //朝向信息是在这里发布的
   q(1) = msg->pose.pose.orientation.x;
   q(2) = msg->pose.pose.orientation.y;
   q(3) = msg->pose.pose.orientation.z;
   if (cross_config)
   {
+    ROS_WARN_THROTTLE(1, "cross_config = true");
     colvec ypr = R_to_ypr(quaternion_to_R(q));
     ypr(0)    += 45.0*PI/180.0;
     q          = R_to_quaternion(ypr_to_R(ypr)); 
@@ -349,6 +353,9 @@ void odom_callback(const nav_msgs::Odometry::ConstPtr& msg)
   meshROS.pose.orientation.x = q(1);
   meshROS.pose.orientation.y = q(2);
   meshROS.pose.orientation.z = q(3);
+
+  // ROS_WARN_THROTTLE(1, "orientation = %f, %f, %f, %f", q(0), q(1), q(2), q(3));
+
   meshROS.scale.x = scale;
   meshROS.scale.y = scale;
   meshROS.scale.z = scale;
@@ -356,6 +363,7 @@ void odom_callback(const nav_msgs::Odometry::ConstPtr& msg)
   meshROS.color.r = color_r;
   meshROS.color.g = color_g;
   meshROS.color.b = color_b;
+  // ROS_WARN_THROTTLE(1, "COLOR = %f, %f, %f", color_r, color_g, color_b);
   meshROS.mesh_resource = mesh_resource;
   meshPub.publish(meshROS);                                                  
 
@@ -402,6 +410,7 @@ void cmd_callback(const quadrotor_msgs::PositionCommand cmd)
   pose(0) = cmd.position.x;
   pose(1) = cmd.position.y;
   pose(2) = cmd.position.z;
+  // ROS_ERROR("ROBOT_Pos = %f, %f, %f", pose(0), pose(1), pose(2));
   colvec q(4);
   q(0)    = 1.0;
   q(1)    = 0.0;
@@ -430,6 +439,7 @@ void cmd_callback(const quadrotor_msgs::PositionCommand cmd)
   meshROS.pose.orientation.x = q(1);
   meshROS.pose.orientation.y = q(2);
   meshROS.pose.orientation.z = q(3);
+  ROS_WARN_THROTTLE(1, "orientation = %f, %f, %f, %f", q(0), q(1), q(2), q(3));
   meshROS.scale.x = 2.0;
   meshROS.scale.y = 2.0;
   meshROS.scale.z = 2.0;
@@ -438,7 +448,7 @@ void cmd_callback(const quadrotor_msgs::PositionCommand cmd)
   meshROS.color.g = color_g;
   meshROS.color.b = color_b;
   meshROS.mesh_resource = mesh_resource;
-  meshPub.publish(meshROS);                                                  
+  meshPub.publish(meshROS);  //这里似乎没有用到                                                
 }
 
 int main(int argc, char** argv)

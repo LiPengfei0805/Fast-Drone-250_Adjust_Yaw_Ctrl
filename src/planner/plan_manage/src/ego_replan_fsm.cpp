@@ -1,5 +1,11 @@
 
 #include <plan_manage/ego_replan_fsm.h>
+#include "quadrotor_msgs/PositionCommand.h"
+#include <std_msgs/Int32.h>
+
+ros::Publisher pos_cmd_pub_test;
+
+quadrotor_msgs::PositionCommand cmd_test;
 
 namespace ego_planner
 {
@@ -53,6 +59,14 @@ namespace ego_planner
     string pub_topic_name = string("/drone_") + std::to_string(planner_manager_->pp_.drone_id) + string("_planning/swarm_trajs");
     swarm_trajs_pub_ = nh.advertise<traj_utils::MultiBsplines>(pub_topic_name.c_str(), 10);
 
+
+    pos_cmd_pub_test = nh.advertise<quadrotor_msgs::PositionCommand>("/drone_0_planning/pos_cmd", 50);  //预先调整转向的话题
+    exec_state_pub_ = nh.advertise<std_msgs::Int32>("fsm_exec_state", 10);      //发布当前的状态
+
+    // 启动指令执行进程
+    command_thread_running_ = true;
+    command_thread_ = std::thread(&Mqtt::command_thread_func, this);
+
     broadcast_bspline_pub_ = nh.advertise<traj_utils::Bspline>("planning/broadcast_bspline_from_planner", 10);
     broadcast_bspline_sub_ = nh.subscribe("planning/broadcast_bspline_to_planner", 100, &EGOReplanFSM::BroadcastBsplineCallback, this, ros::TransportHints().tcpNoDelay());
 
@@ -61,7 +75,8 @@ namespace ego_planner
 
     if (target_type_ == TARGET_TYPE::MANUAL_TARGET)
     {
-      waypoint_sub_ = nh.subscribe("/move_base_simple/goal", 1, &EGOReplanFSM::waypointCallback, this);
+      waypoint_sub_ = nh.subscribe("/move_base_simple/goal", 1, &EGOReplanFSM::waypointCallback, this);     //这里接收来自rviz中指定的目标点，然后调用waypointCallback函数
+      ROS_ERROR("sub goal from init");
     }
     else if (target_type_ == TARGET_TYPE::PRESET_TARGET)
     {
@@ -155,41 +170,43 @@ namespace ego_planner
     // }
   }
 
-  void EGOReplanFSM::planNextWaypoint(const Eigen::Vector3d next_wp)
+  void EGOReplanFSM::planNextWaypoint(const Eigen::Vector3d next_wp)          //这里的next_wp会接受'全局规划'的目标带点或者'局部规划'的目标点
   {
     bool success = false;
     success = planner_manager_->planGlobalTraj(odom_pos_, odom_vel_, Eigen::Vector3d::Zero(), next_wp, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
 
-    // visualization_->displayGoalPoint(next_wp, Eigen::Vector4d(0, 0.5, 0.5, 1), 0.3, 0);
-
+    visualization_->displayGoalPoint(next_wp, Eigen::Vector4d(0, 0.5, 0.5, 1), 0.3, 0);
+    // return;
     if (success)
     {
-      end_pt_ = next_wp;
+      end_pt_ = next_wp;      //全局规划的终点
+
+      // ROS_WARN("end_pt_: x = %f, y = %f, z = %f", next_wp(0), next_wp(1), next_wp(2));
 
       /*** display ***/
       constexpr double step_size_t = 0.1;
-      int i_end = floor(planner_manager_->global_data_.global_duration_ / step_size_t);
+      int i_end = floor(planner_manager_->global_data_.global_duration_ / step_size_t);     //各个阶段的估计最小时间之和global_duration_除以给定的时间步长step_size_t，得到时间步数
       vector<Eigen::Vector3d> gloabl_traj(i_end);
       for (int i = 0; i < i_end; i++)
       {
-        gloabl_traj[i] = planner_manager_->global_data_.global_traj_.evaluate(i * step_size_t);
+        gloabl_traj[i] = planner_manager_->global_data_.global_traj_.evaluate(i * step_size_t);   //计算i * step_size_t时刻下对应的规划出的期望位置，即规划出的轨迹
       }
 
-      end_vel_.setZero();
-      have_target_ = true;
+      end_vel_.setZero();       //终点速度设为0
+      have_target_ = true;      
       have_new_target_ = true;
 
       /*** FSM ***/
       if (exec_state_ == WAIT_TARGET)
-        changeFSMExecState(GEN_NEW_TRAJ, "TRIG");
+        changeFSMExecState(GEN_NEW_TRAJ, "TRIG");         //如果此前是等待目标的状态，且进行到这里标志规划已完成，则切换状态为生成新轨迹的状态
       else
       {
-        while (exec_state_ != EXEC_TRAJ)
+        while (exec_state_ != EXEC_TRAJ)      //如果此前不是等待目标的状态，且也不是执行轨迹的状态，则阻塞程序继续执行，直到外部通过回调或控制逻辑将 exec_state_ 设置为 EXEC_TRAJ
         {
           ros::spinOnce();
           ros::Duration(0.001).sleep();
         }
-        changeFSMExecState(REPLAN_TRAJ, "TRIG");
+        changeFSMExecState(REPLAN_TRAJ, "TRIG");    //切换到重规划轨迹状态
       }
 
       // visualization_->displayGoalPoint(end_pt_, Eigen::Vector4d(1, 0, 0, 1), 0.3, 0);
@@ -205,8 +222,25 @@ namespace ego_planner
   {
     have_trigger_ = true;
     cout << "Triggered!" << endl;
+    // ROS_ERROR("sub goal from triggerCallback!");
     init_pt_ = odom_pos_;
   }
+
+  double EGOReplanFSM::fromQuaternion2yaw(Eigen::Quaterniond q)
+  {
+    double yaw = atan2(2 * (q.x()*q.y() + q.w()*q.z()), q.w()*q.w() + q.x()*q.x() - q.y()*q.y() - q.z()*q.z());
+    return yaw;
+  }
+
+  double EGOReplanFSM::calculateYaw(const Eigen::Vector3d& dir_goal) {
+    double x = dir_goal(0); // x 方向
+    double y = dir_goal(1); // y 方向
+
+    // 计算偏航角，范围 [-π, π]
+    double yaw = std::atan2(y, x);
+
+    return yaw;
+}
 
   void EGOReplanFSM::waypointCallback(const geometry_msgs::PoseStampedPtr &msg)
   {
@@ -214,12 +248,108 @@ namespace ego_planner
       return;
 
     cout << "Triggered!" << endl;
+    ROS_ERROR("sub goal from waypointCallback!");
     // trigger_ = true;
     init_pt_ = odom_pos_;
 
-    Eigen::Vector3d end_wp(msg->pose.position.x, msg->pose.position.y, 1.0);
+    Eigen::Vector3d end_wp(msg->pose.position.x, msg->pose.position.y, 1.0);      //这里接收来自rviz中指定的目标点
 
-    planNextWaypoint(end_wp);
+    /*  ------------------new test --------------------------- */
+    static ros::Time wait_target_enter_time;
+    static bool has_entered_wait_target = false;
+
+    if (exec_state_ == WAIT_TARGET)
+    {
+      ros::Time time_now = ros::Time::now();
+
+      // 首次进入 WAIT_TARGET 状态时记录时间戳
+      if (!has_entered_wait_target)
+      {
+        wait_target_enter_time = time_now;
+        has_entered_wait_target = true;
+      }
+      
+      Eigen::Vector3d dir_goal = end_wp - odom_pos_;
+      double yaw_goal = calculateYaw(dir_goal);
+      double yaw_odom = fromQuaternion2yaw(odom_orient_);
+      ROS_WARN_THROTTLE(1.0, "yaw_goal = %f", yaw_goal);
+      ROS_WARN_THROTTLE(1.0, "yaw_odom = %f", yaw_odom);
+     
+      double yaw_diff = yaw_goal - yaw_odom;
+      // 归一化到 [-π, π]
+      if (yaw_diff > M_PI) yaw_diff -= 2 * M_PI;
+      if (yaw_diff < -M_PI) yaw_diff += 2 * M_PI;
+
+      double yaw_diff_deg = std::abs(yaw_diff) * 180.0 / M_PI;
+
+      // 计算最大角速度（确保 3 秒内完成旋转）
+      double max_yaw_rate = std::abs(yaw_diff) / 3.0; // 弧度/秒
+      // 设置最小和最大角速度限制
+      max_yaw_rate = std::max(0.1, std::min(max_yaw_rate, M_PI)); // 限制在 [0.1, π]
+      
+      // while ((ros::Time::now() - wait_target_enter_time).toSec() <= 10.0)   // 判断是否在进入 WAIT_TARGET 状态后的 10 秒内
+      while (yaw_diff_deg > 5.0)
+      {
+        ros::Time loop_time = ros::Time::now();
+        ROS_ERROR_THROTTLE(1.0, "time_past = %f", (ros::Time::now() - wait_target_enter_time).toSec());
+        cmd_test.header.stamp = loop_time;
+        cmd_test.header.frame_id = "world";
+        cmd_test.trajectory_flag = quadrotor_msgs::PositionCommand::TRAJECTORY_STATUS_READY;
+        cmd_test.trajectory_id = 1;
+        cmd_test.position.x = odom_pos_(0);
+        cmd_test.position.y = odom_pos_(1);
+        cmd_test.position.z = odom_pos_(2);
+
+        cmd_test.velocity.x = 0;
+        cmd_test.velocity.y = 0;
+        cmd_test.velocity.z = 0;
+
+        cmd_test.acceleration.x = 0;
+        cmd_test.acceleration.y = 0;
+        cmd_test.acceleration.z = 0;
+
+        // 更新当前偏航角
+        yaw_odom = fromQuaternion2yaw(odom_orient_);
+        yaw_diff = yaw_goal - yaw_odom;
+        if (yaw_diff > M_PI) yaw_diff -= 2 * M_PI;
+        if (yaw_diff < -M_PI) yaw_diff += 2 * M_PI;
+        yaw_diff_deg = std::abs(yaw_diff) * 180.0 / M_PI;
+
+        // 计算目标偏航角和角速度
+        double yaw_rate = yaw_diff > 0 ? max_yaw_rate : -max_yaw_rate; // 正：逆时针，负：顺时针
+        double dt = 0.1; // 循环频率 100Hz
+        cmd_test.yaw = yaw_odom + yaw_rate * dt; // 增量更新偏航角
+        cmd_test.yaw_dot = yaw_rate;
+
+        // 归一化 yaw 到 [-π, π]
+        if (cmd_test.yaw > M_PI) cmd_test.yaw -= 2 * M_PI;
+        if (cmd_test.yaw < -M_PI) cmd_test.yaw += 2 * M_PI;
+
+        // static int time_for_test = 0;
+        // int deg = time_for_test % 360;
+        // cmd_test.yaw = -3.1415926 + (deg / 180.0) * 3.1415926;
+        // time_for_test++;
+        // cmd_test.yaw_dot = 0.5;
+
+        pos_cmd_pub_test.publish(cmd_test);
+        // ROS_ERROR_STREAM("Published test cmd yaw = " << cmd_test.yaw);
+        // ROS_INFO_THROTTLE(1.0, "[WAIT_TARGET] Publishing rotating yaw cmd.");
+        ROS_INFO_THROTTLE(1.0, "Published test cmd: yaw=%f, yaw_dot=%f", cmd_test.yaw, cmd_test.yaw_dot);
+
+        ros::spinOnce();                   // 保证回调函数继续工作
+        ros::Duration(0.01).sleep();       // 控制频率约为 100Hz
+      }
+      //   // 超过10秒，不再重复执行；可以选择清除状态标记
+      has_entered_wait_target = false;
+    }
+    else
+    {
+      // 如果状态退出了 WAIT_TARGET，就清除标记
+      has_entered_wait_target = false;
+    }
+    /*  ------------------new test --------------------------- */
+
+    planNextWaypoint(end_wp);     //得到全局规划的目标点后，进行全局规划
   }
 
   void EGOReplanFSM::odometryCallback(const nav_msgs::OdometryConstPtr &msg)
@@ -460,7 +590,10 @@ namespace ego_planner
     case WAIT_TARGET:
     {
       if (!have_target_ || !have_trigger_)
+      {
+        // ROS_ERROR("sub goal from WAIT_TARGET");
         goto force_return;
+      }
       // return;
       else
       {
@@ -505,19 +638,19 @@ namespace ego_planner
       break;
     }
 
-    case GEN_NEW_TRAJ:
+    case GEN_NEW_TRAJ:        //仿真测试显示，仅会在等待模式下接收新目标点后会进入一次该状态，如果在执行轨迹状态中重新指定目标点则不会触发该状态
     {
 
       // Eigen::Vector3d rot_x = odom_orient_.toRotationMatrix().block(0, 0, 3, 1);
       // start_yaw_(0)         = atan2(rot_x(1), rot_x(0));
       // start_yaw_(1) = start_yaw_(2) = 0.0;
 
-      bool success = planFromGlobalTraj(10); // zx-todo
+      bool success = planFromGlobalTraj(10); // zx-todo     //
       if (success)
       {
         changeFSMExecState(EXEC_TRAJ, "FSM");
         flag_escape_emergency_ = true;
-        publishSwarmTrajs(false);
+        publishSwarmTrajs(false);         //发布当前无人机的规划轨迹，并切换到‘EXEC_TRAJ’模式执行该轨迹
       }
       else
       {
@@ -547,10 +680,10 @@ namespace ego_planner
       /* determine if need to replan */
       LocalTrajData *info = &planner_manager_->local_data_;
       ros::Time time_now = ros::Time::now();
-      double t_cur = (time_now - info->start_time_).toSec();
-      t_cur = min(info->duration_, t_cur);
+      double t_cur = (time_now - info->start_time_).toSec();      //计算从轨迹起始时间 start_time_ 到当前时刻的时间差
+      t_cur = min(info->duration_, t_cur);      //如果 t_cur 已经超出了轨迹持续时间 duration_，就将其限制为 duration_，避免访问超出轨迹末尾
 
-      Eigen::Vector3d pos = info->position_traj_.evaluateDeBoorT(t_cur);
+      Eigen::Vector3d pos = info->position_traj_.evaluateDeBoorT(t_cur);    //计算在当前时间点 t_cur 对应的轨迹位置
 
       /* && (end_pt_ - pos).norm() < 0.5 */
       if ((target_type_ == TARGET_TYPE::PRESET_TARGET) &&
@@ -558,9 +691,9 @@ namespace ego_planner
           (end_pt_ - pos).norm() < no_replan_thresh_)
       {
         wp_id_++;
-        planNextWaypoint(wps_[wp_id_]);
+        planNextWaypoint(wps_[wp_id_]);       //用于多航迹点规划，如果第一个目标点已到达，则对第二个目标点进行规划
       }
-      else if ((local_target_pt_ - end_pt_).norm() < 1e-3) // close to the global target
+      else if ((local_target_pt_ - end_pt_).norm() < 1e-3) // close to the global target      //当前规划的终点靠近全局目标点
       {
         if (t_cur > info->duration_ - 1e-2)
         {
@@ -575,7 +708,7 @@ namespace ego_planner
 
           changeFSMExecState(WAIT_TARGET, "FSM");
           goto force_return;
-          // return;
+          // return;                  //抵达终点相关，后续需要使用！！！！！！！！！！
         }
         else if ((end_pt_ - pos).norm() > no_replan_thresh_ && t_cur > replan_thresh_)
         {
@@ -612,25 +745,31 @@ namespace ego_planner
     data_disp_pub_.publish(data_disp_);
 
   force_return:;
+    /*-------------------------发布状态机测试--------------------------*/
+    std_msgs::Int32 fsm_msg;
+    fsm_msg.data = static_cast<int>(exec_state_);
+    exec_state_pub_.publish(fsm_msg);
+    /*-------------------------发布状态机测试--------------------------*/
     exec_timer_.start();
   }
 
-  bool EGOReplanFSM::planFromGlobalTraj(const int trial_times /*=1*/) //zx-todo
+  bool EGOReplanFSM::planFromGlobalTraj(const int trial_times /*=1*/) //zx-todo     //trial_times为重规划的次数，这里设置为10次，如果10次不成功重新之心
   {
     start_pt_ = odom_pos_;
     start_vel_ = odom_vel_;
     start_acc_.setZero();
 
     bool flag_random_poly_init;
-    if (timesOfConsecutiveStateCalls().first == 1)
+    if (timesOfConsecutiveStateCalls().first == 1)    //如果是第一次进入到当前的状态，则不启用随机生成轨迹的策略
       flag_random_poly_init = false;
     else
-      flag_random_poly_init = true;
+      flag_random_poly_init = true;         //如果不是第一次进入到当前的状态，或者说在当前状态下多次进入到该全局规划函数中，则启用一次随机多项式生成轨迹的策略
 
     for (int i = 0; i < trial_times; i++)
     {
       if (callReboundReplan(true, flag_random_poly_init))
       {
+        // ROS_ERROR("Run callReboundReplan %d times", i);    //可能第一次就重规划成功了，然后直接return返回跳出
         return true;
       }
     }
@@ -646,21 +785,21 @@ namespace ego_planner
 
     //cout << "info->velocity_traj_=" << info->velocity_traj_.get_control_points() << endl;
 
-    start_pt_ = info->position_traj_.evaluateDeBoorT(t_cur);
+    start_pt_ = info->position_traj_.evaluateDeBoorT(t_cur);            //重规划起点为估计值的原因
     start_vel_ = info->velocity_traj_.evaluateDeBoorT(t_cur);
     start_acc_ = info->acceleration_traj_.evaluateDeBoorT(t_cur);
 
-    bool success = callReboundReplan(false, false);
+    bool success = callReboundReplan(false, false);       //逐步放开重规划的条件，先是均不采用多项式初始化以及随机生成的轨迹
 
     if (!success)
     {
-      success = callReboundReplan(true, false);
+      success = callReboundReplan(true, false);       //如果不成功则先启动多项式生成轨迹初始化
       //changeFSMExecState(EXEC_TRAJ, "FSM");
       if (!success)
       {
         for (int i = 0; i < trial_times; i++)
         {
-          success = callReboundReplan(true, true);
+          success = callReboundReplan(true, true);    //如果还不成功则同时启动多项式初始化和随机生成轨迹
           if (success)
             break;
         }
@@ -755,15 +894,15 @@ namespace ego_planner
   bool EGOReplanFSM::callReboundReplan(bool flag_use_poly_init, bool flag_randomPolyTraj)
   {
 
-    getLocalTarget();
-
+    getLocalTarget();       //获取局部目标点    这里的局部目标点指的是在给定规划区域内能够规划出的最远端的位置，如果已规划到期望目标处，则为目标点的位置，否则则是对应规划红线的末端所在位置
+    // ROS_ERROR("local_target_pt_: X=%f, Y=%f, Z=%f", local_target_pt_(0), local_target_pt_(1), local_target_pt_(2));
     bool plan_and_refine_success =
         planner_manager_->reboundReplan(start_pt_, start_vel_, start_acc_, local_target_pt_, local_target_vel_, (have_new_target_ || flag_use_poly_init), flag_randomPolyTraj);
     have_new_target_ = false;
 
     cout << "refine_success=" << plan_and_refine_success << endl;
 
-    if (plan_and_refine_success)
+    if (plan_and_refine_success)        //如果规划和改进路径成功
     {
 
       auto info = &planner_manager_->local_data_;
@@ -833,7 +972,7 @@ namespace ego_planner
       bspline.knots.push_back(knots(i));
     }
 
-    if (startup_pub)
+    if (startup_pub)      //用于发布集群的初始化轨迹，false则代表不发布有关集群的内容
     {
       multi_bspline_msgs_buf_.drone_id_from = planner_manager_->pp_.drone_id; // zx-todo
       if ((int)multi_bspline_msgs_buf_.traj.size() == planner_manager_->pp_.drone_id + 1)
@@ -852,7 +991,7 @@ namespace ego_planner
       swarm_trajs_pub_.publish(multi_bspline_msgs_buf_);
     }
 
-    broadcast_bspline_pub_.publish(bspline);
+    broadcast_bspline_pub_.publish(bspline);      //但是依旧会将当前无人机的轨迹单独发布出去
   }
 
   bool EGOReplanFSM::callEmergencyStop(Eigen::Vector3d stop_pos)
@@ -891,28 +1030,29 @@ namespace ego_planner
     return true;
   }
 
-  void EGOReplanFSM::getLocalTarget()
+  void EGOReplanFSM::getLocalTarget()   //获取局部目标点
   {
     double t;
 
-    double t_step = planning_horizen_ / 20 / planner_manager_->pp_.max_vel_;
+    double t_step = planning_horizen_ / 20 / planner_manager_->pp_.max_vel_;      //<arg name="planning_horizon" value="6" />   //这个时间步长似乎是跟规划的采样时间相协调的，其中horizen越大规划出的路径越长，即全局性考虑的越多
     double dist_min = 9999, dist_min_t = 0.0;
-    for (t = planner_manager_->global_data_.last_progress_time_; t < planner_manager_->global_data_.global_duration_; t += t_step)
+    for (t = planner_manager_->global_data_.last_progress_time_; t < planner_manager_->global_data_.global_duration_; t += t_step)    //从上次结束进程时间开始，以t_step为时间步长，遍历全局规划的总时长
     {
-      Eigen::Vector3d pos_t = planner_manager_->global_data_.getPosition(t);
-      double dist = (pos_t - start_pt_).norm();
+      Eigen::Vector3d pos_t = planner_manager_->global_data_.getPosition(t);      //pos_t记录t时刻的位置路径点
+      double dist = (pos_t - start_pt_).norm();       //记录起始点和t时刻路径点的距离
 
-      if (t < planner_manager_->global_data_.last_progress_time_ + 1e-5 && dist > planning_horizen_)
+      if (t < planner_manager_->global_data_.last_progress_time_ + 1e-5 && dist > planning_horizen_)      //如果t小于上次结束进程时间，且起终点距离超出给定的规划区域范围
       {
+        //这里处理了一个“角落情况”，也就是当 t 很接近 last_progress_time_ 且距离过大时，可能是路径规划中的一个不合理情况。在这种情况下，通过再次遍历全局路径（从当前时间点继续），直到找到一个合适的距离（小于 planning_horizen_）。
         // Important conor case!
         for (; t < planner_manager_->global_data_.global_duration_; t += t_step)
         {
-          Eigen::Vector3d pos_t_temp = planner_manager_->global_data_.getPosition(t);
-          double dist_temp = (pos_t_temp - start_pt_).norm();
-          if (dist_temp < planning_horizen_)
+          Eigen::Vector3d pos_t_temp = planner_manager_->global_data_.getPosition(t);       //记录t时刻的路径位置
+          double dist_temp = (pos_t_temp - start_pt_).norm();       //计算t时刻位置和起始点的距离
+          if (dist_temp < planning_horizen_)        //如果距离小于给定值
           {
-            pos_t = pos_t_temp;
-            dist = (pos_t - start_pt_).norm();
+            pos_t = pos_t_temp;                   //t时刻的位置更新
+            dist = (pos_t - start_pt_).norm();    //更新起始点和t时刻位置的距离
             cout << "Escape conor case \"getLocalTarget\"" << endl;
             break;
           }
@@ -921,21 +1061,21 @@ namespace ego_planner
 
       if (dist < dist_min)
       {
-        dist_min = dist;
+        dist_min = dist;      //更新最小距离和最小距离对应的时间
         dist_min_t = t;
       }
 
-      if (dist >= planning_horizen_)
+      if (dist >= planning_horizen_)      //如果距离大于给定值
       {
-        local_target_pt_ = pos_t;
-        planner_manager_->global_data_.last_progress_time_ = dist_min_t;
+        local_target_pt_ = pos_t;         //更新局部目标点
+        planner_manager_->global_data_.last_progress_time_ = dist_min_t;      //更新上次结束进程时间为当前记录的最小距离对应时间dist_min_t
         break;
       }
     }
-    if (t > planner_manager_->global_data_.global_duration_) // Last global point
+    if (t > planner_manager_->global_data_.global_duration_) // Last global point     //如果超出全局规划最低总时长
     {
-      local_target_pt_ = end_pt_;
-      planner_manager_->global_data_.last_progress_time_ = planner_manager_->global_data_.global_duration_;
+      local_target_pt_ = end_pt_;               //  end_pt_ = next_wp;   更新局部目标点
+      planner_manager_->global_data_.last_progress_time_ = planner_manager_->global_data_.global_duration_;     //更新上次结束进程的时间为全局规划总时长
     }
 
     if ((end_pt_ - local_target_pt_).norm() < (planner_manager_->pp_.max_vel_ * planner_manager_->pp_.max_vel_) / (2 * planner_manager_->pp_.max_acc_))
@@ -944,8 +1084,73 @@ namespace ego_planner
     }
     else
     {
-      local_target_vel_ = planner_manager_->global_data_.getVelocity(t);
+      local_target_vel_ = planner_manager_->global_data_.getVelocity(t);      //更新局部目标点的对应速度
     }
+  }
+
+  // 指令执行线程函数
+  void EGOReplanFSM::command_thread_func() {
+    while (command_thread_running_) {
+        CommandInfo cmd;
+        {
+            std::lock_guard<std::mutex> lock(command_deque_mutex_);
+            if (command_deque_.empty()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            do {
+                cmd = command_deque_.front();
+                command_deque_.pop_front();
+            }
+            while(!command_deque_.empty() && cmd.status == CommandStatus::CANCELED);
+        }
+        execute_command(cmd);
+        // update_command_status(cmd);
+    }
+  }
+
+  // 执行指令
+  void EGOReplanFSM::execute_command(CommandInfo& cmd) {
+    cmd.status = CommandStatus::EXECUTING;
+
+    
+
+    // json j = cmd.data;
+    // int code = 0;
+    // std::string message = "";
+
+    // switch (cmd.type) {
+    //     // 初始化系统
+    //     case CommandType::INIT:
+    //         handle_init_command(j, code, message);
+    //         break;
+    //     // Ping Pong
+    //     case CommandType::PING:
+    //         handle_ping_command(j, code, message);
+    //         break;
+    //     // 自动起飞至1m高度
+    //     case CommandType::TAKEOFF:
+    //         handle_takeoff_command(j, code, message);
+    //         break;
+    //     // 飞至经纬度对应的坐标点
+    //     case CommandType::WAYPOINT:
+    //         handle_waypoint_command(j, code, message);
+    //         break;
+    //     // 飞至坐标原点
+    //     case CommandType::GOHOME:
+    //         handle_gohome_command(j, code, message);
+    //         break;
+    //     // 自动降落
+    //     case CommandType::LAND:
+    //         handle_land_command(j, code, message);
+    //         break;
+    //     // 未知命令
+    //     case CommandType::UNKNOWN:
+    //         code = 404;
+    //         message = "Unknown command: " + std::string(j["command"]);
+    //         break;
+        
+    // }
   }
 
 } // namespace ego_planner

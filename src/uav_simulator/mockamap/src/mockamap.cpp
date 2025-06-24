@@ -109,7 +109,7 @@ main(int argc, char** argv)
   mocka::Maps map;
   map.setInfo(info);
   map.generate(type);
-
+  ROS_ERROR("MOCKMAP start");
   //  optimizeMap(info);
 
   //! @note publish loop

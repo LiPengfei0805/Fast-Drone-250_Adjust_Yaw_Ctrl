@@ -46,7 +46,7 @@ public:
     time_sum = 0.0;
     for (int i = 0; i < times.size(); ++i)
     {
-      time_sum += times[i];
+      time_sum += times[i];     //记录所有阶段的时间总和
     }
   }
 

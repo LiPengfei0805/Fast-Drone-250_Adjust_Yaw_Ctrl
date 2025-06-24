@@ -36,8 +36,8 @@ namespace ego_planner
     void setGlobalTraj(const PolynomialTraj &traj, const ros::Time &time)
     {
       global_traj_ = traj;
-      global_traj_.init();
-      global_duration_ = global_traj_.getTimeSum();
+      global_traj_.init();        //初始化所有阶段的飞行时间总和
+      global_duration_ = global_traj_.getTimeSum();     //获取所有阶段的总时间
       global_start_time_ = time;
 
       local_traj_.clear();

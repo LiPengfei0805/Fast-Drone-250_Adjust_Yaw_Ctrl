@@ -20,6 +20,9 @@
 #include <plan_manage/planner_manager.h>
 #include <traj_utils/planning_visualization.h>
 
+// #include <mutex>
+// #include <thread>
+
 using std::vector;
 
 namespace ego_planner
@@ -83,7 +86,7 @@ namespace ego_planner
     ros::NodeHandle node_;
     ros::Timer exec_timer_, safety_timer_;
     ros::Subscriber waypoint_sub_, odom_sub_, swarm_trajs_sub_, broadcast_bspline_sub_, trigger_sub_;
-    ros::Publisher replan_pub_, new_pub_, bspline_pub_, data_disp_pub_, swarm_trajs_pub_, broadcast_bspline_pub_;
+    ros::Publisher replan_pub_, new_pub_, bspline_pub_, data_disp_pub_, swarm_trajs_pub_, broadcast_bspline_pub_, exec_state_pub_;
 
     /* helper functions */
     bool callReboundReplan(bool flag_use_poly_init, bool flag_randomPolyTraj); // front-end and back-end method
@@ -104,6 +107,13 @@ namespace ego_planner
     void execFSMCallback(const ros::TimerEvent &e);
     void checkCollisionCallback(const ros::TimerEvent &e);
     void waypointCallback(const geometry_msgs::PoseStampedPtr &msg);
+
+    double fromQuaternion2yaw(Eigen::Quaterniond q);      //2025.6.19 add by lpf
+    double calculateYaw(const Eigen::Vector3d& dir_goal); //2025.6.19 add by lpf
+
+    // void command_thread_func();                   //2025.6.24 add by lpf
+    // void execute_command(CommandInfo& cmd);       //2025.6.24 add by lpf
+
     void triggerCallback(const geometry_msgs::PoseStampedPtr &msg);
     void odometryCallback(const nav_msgs::OdometryConstPtr &msg);
     void swarmTrajsCallback(const traj_utils::MultiBsplinesPtr &msg);
@@ -111,6 +121,13 @@ namespace ego_planner
 
     bool checkCollision();
     void publishSwarmTrajs(bool startup_pub);
+
+
+    // // 指令队列及线程同步
+    // std::deque<CommandInfo> command_deque_;
+    // std::mutex command_deque_mutex_;
+    // std::thread command_thread_;
+    // bool command_thread_running_;
 
   public:
     EGOReplanFSM(/* args */)

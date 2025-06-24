@@ -4,7 +4,7 @@
 
   <!-- <node pkg="rosmsg_tcp_bridge" name="drone_$(arg drone_id)_bridge_node" type="bridge_node" output="screen" launch-prefix="valgrind" > -->
   <node pkg="rosmsg_tcp_bridge" name="drone_$(arg drone_id)_bridge_node" type="bridge_node" output="screen" >
-    <remap from="position_cmd" to="drone_$(arg drone_id)_planning/pos_cmd"/>
+    <remap from="position_cmd" to="drone_$(arg drone_id)_planning/pos_cmd"/>      <!--在这里做了话题映射-->
     <remap from="planning/bspline" to="drone_$(arg drone_id)_planning/bspline"/>
     <remap from="~my_odom" to="/vins_fusion/imu_propagate"/>
 

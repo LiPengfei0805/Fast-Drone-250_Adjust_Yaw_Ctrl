@@ -8,6 +8,8 @@
 		<remap from="~cmd" to="/position_cmd" />
 
         <rosparam command="load" file="$(find px4ctrl)/config/ctrl_param_fpv.yaml" />
+		<!-- <param name="gain/Kp0" value="$(optenv PLANNING_KP0 1.5)" /> -->
+
 	</node>
  
 </launch>
