@@ -50,7 +50,6 @@ public:
 	ros::ServiceClient set_FCU_mode_srv;
 	ros::ServiceClient arming_client_srv;
 	ros::ServiceClient reboot_FCU_srv;
-	
 
 	quadrotor_msgs::Px4ctrlDebug debug_msg; //debug
 

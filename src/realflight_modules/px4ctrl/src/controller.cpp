@@ -19,7 +19,7 @@ LinearControl::LinearControl(Parameter_t &param) : param_(param)
   compute u.thrust and u.q, controller gains and other parameters are in param_ 
 */
 quadrotor_msgs::Px4ctrlDebug
-LinearControl::calculateControl(const Desired_State_t &des,         //进行推力模型估算后才执行控制输出计算
+LinearControl::calculateControl(const Desired_State_t &des,
     const Odom_Data_t &odom,
     const Imu_Data_t &imu, 
     Controller_Output_t &u)
@@ -29,11 +29,20 @@ LinearControl::calculateControl(const Desired_State_t &des,         //进行推�
       Eigen::Vector3d des_acc(0.0, 0.0, 0.0);
       Eigen::Vector3d Kp,Kv;
       Kp << param_.gain.Kp0, param_.gain.Kp1, param_.gain.Kp2;
+
+      //ROS_ERROR_THROTTLE(0.5, "The value of gain.Kp0 is: %f", param_.gain.Kp0);
+      // ROS_INFO_THROTTLE(0.5, "Kp0 = %f ", param_.gain.Kp0);
       Kv << param_.gain.Kv0, param_.gain.Kv1, param_.gain.Kv2;
       des_acc = des.a + Kv.asDiagonal() * (des.v - odom.v) + Kp.asDiagonal() * (des.p - odom.p);
       des_acc += Eigen::Vector3d(0,0,param_.gra);
+      // ROS_INFO_THROTTLE(0.5, "\033[32m odom.v(x) = %f, odom.v(y) = %f, odom.v(z) = %f \033[0m", des.v(0) - odom.v(0), des.v(1) - odom.v(1), des.v(2) - odom.v(2));
+      // ROS_INFO_THROTTLE(0.5, "\033[32m odom.p(x) = %f, odom.p(y) = %f, odom.p(z) = %f \033[0m", des.p(0) - odom.p(0), des.p(1) - odom.p(1), des.p(2) - odom.p(2));
+      // ROS_INFO_THROTTLE(0.5, "\033[32m des_acc(x) = %f, des_acc(y) = %f, des_acc(z) = %f \033[0m", des_acc(0), des_acc(1), des_acc(2));
 
-      u.thrust = computeDesiredCollectiveThrustSignal(des_acc);         //计算期望的电机组推力输出信号，用于输出给PX4飞控
+      u.thrust = computeDesiredCollectiveThrustSignal(des_acc);
+
+      //ROS_ERROR_THROTTLE(0.25, "u.thrust = %f", u.thrust);
+
       double roll,pitch,yaw,yaw_imu;
       double yaw_odom = fromQuaternion2yaw(odom.q);
       double sin = std::sin(yaw_odom);
@@ -48,7 +57,7 @@ LinearControl::calculateControl(const Desired_State_t &des,         //进行推�
       Eigen::Quaterniond q = Eigen::AngleAxisd(des.yaw,Eigen::Vector3d::UnitZ())
         * Eigen::AngleAxisd(pitch,Eigen::Vector3d::UnitY())
         * Eigen::AngleAxisd(roll,Eigen::Vector3d::UnitX());
-      u.q = imu.q * odom.q.inverse() * q;       //输出给PX4飞控的姿态控制信号
+      u.q = imu.q * odom.q.inverse() * q;
 
 
   /* WRITE YOUR CODE HERE */
@@ -57,7 +66,7 @@ LinearControl::calculateControl(const Desired_State_t &des,         //进行推�
   // debug_msg_.des_p_x = des.p(0);
   // debug_msg_.des_p_y = des.p(1);
   // debug_msg_.des_p_z = des.p(2);
-        
+  
   debug_msg_.des_v_x = des.v(0);
   debug_msg_.des_v_y = des.v(1);
   debug_msg_.des_v_z = des.v(2);
@@ -98,23 +107,23 @@ LinearControl::computeDesiredCollectiveThrustSignal(
 }
 
 bool 
-LinearControl::estimateThrustModel(        //估算推力模型           调用时，先进行推力模型估算
+LinearControl::estimateThrustModel(
     const Eigen::Vector3d &est_a,
     const Parameter_t &param)
 {
-  ros::Time t_now = ros::Time::now();     //记录当前时间
-  while (timed_thrust_.size() >= 1)       //只要时间戳和推力数据队列中有数据，就会继续进行处理
+  ros::Time t_now = ros::Time::now();
+  while (timed_thrust_.size() >= 1)
   {
-    // Choose data before 35~45ms ago     //选择35-45ms前的数据
-    std::pair<ros::Time, double> t_t = timed_thrust_.front();       //记录队列中第一个元素
-    double time_passed = (t_now - t_t.first).toSec();           //t_t.first代表时间戳，second代表推力
-    if (time_passed > 0.045) // 45ms      //如果距离当前时间太远则抛弃数据
+    // Choose data before 35~45ms ago
+    std::pair<ros::Time, double> t_t = timed_thrust_.front();
+    double time_passed = (t_now - t_t.first).toSec();
+    if (time_passed > 0.045) // 45ms
     {
       // printf("continue, time_passed=%f\n", time_passed);
-      timed_thrust_.pop();        //移除队列中的这条数据，
-      continue;                   //然后跳过该循环，重新拿取队列中的下一条数据
+      timed_thrust_.pop();
+      continue;
     }
-    if (time_passed < 0.035) // 35ms      //如果距离当前时间太近，说明数据还太新，无法用于处理，直接返回false，表示没有足够的合适数据来估算推力模型
+    if (time_passed < 0.035) // 35ms
     {
       // printf("skip, time_passed=%f\n", time_passed);
       return false;
@@ -123,16 +132,16 @@ LinearControl::estimateThrustModel(        //估算推力模型           调用
     /***********************************************************/
     /* Recursive least squares algorithm with vanishing memory */
     /***********************************************************/
-    double thr = t_t.second;        //首先记录下来当前列表选取元素的推力
-    timed_thrust_.pop();       //然后再将该数据点从队列中清除
+    double thr = t_t.second;
+    timed_thrust_.pop();
     
     /***********************************/
-    /* Model: est_a(2) = thr1acc_ * thr */              //递归最小二乘法（RLS）模型更新   用于更新推力与加速度的关系模型。
+    /* Model: est_a(2) = thr1acc_ * thr */
     /***********************************/
-    double gamma = 1 / (rho2_ + thr * P_ * thr);    
+    double gamma = 1 / (rho2_ + thr * P_ * thr);
     double K = gamma * P_ * thr;
-    thr2acc_ = thr2acc_ + K * (est_a(2) - thr * thr2acc_);      //更新推力与加速度的关系模型
-    P_ = (1 - K * thr) * P_ / rho2_;                                //控制模型的更新速率
+    thr2acc_ = thr2acc_ + K * (est_a(2) - thr * thr2acc_);
+    P_ = (1 - K * thr) * P_ / rho2_;
     //printf("%6.3f,%6.3f,%6.3f,%6.3f\n", thr2acc_, gamma, K, P_);
     //fflush(stdout);
 
@@ -144,8 +153,8 @@ LinearControl::estimateThrustModel(        //估算推力模型           调用
 
 void 
 LinearControl::resetThrustMapping(void)
-{ 
-  thr2acc_ = param_.gra / param_.thr_map.hover_percentage;        //推力映射到加速度
+{
+  thr2acc_ = param_.gra / param_.thr_map.hover_percentage;
   P_ = 1e6;
 }
 

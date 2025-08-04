@@ -87,11 +87,10 @@
         <!-- <arg name="odometry_topic" value="$(arg odom_topic)"/> -->
         <remap from="~odom_world" to="/drone_$(arg drone_id)_$(arg odom_topic)"/>
 
-        <param name="traj_server/time_forward" value="1.0" type="double"/>
-        
+        <param name="traj_server/time_forward" value="1.0" type="double"/>       
     </node>
 
-    <node name="rviz" pkg="rviz" type="rviz" args="-d $(find ego_planner)/launch/sim.rviz" required="true" />
+    <!--node name="rviz" pkg="rviz" type="rviz" args="-d $(find ego_planner)/launch/sim.rviz" required="true" /-->
 
     <!-- use simulator -->
     <include file="$(find ego_planner)/launch/simulator.xml">

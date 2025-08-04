@@ -12,7 +12,7 @@ void mySigintHandler(int sig)
 int main(int argc, char *argv[])
 {
     ros::init(argc, argv, "px4ctrl");
-    ros::NodeHandle nh("~");        //创建一个NodeHandle对象，并指定私有命名空间~，使得该对象可以访问当前节点（例如/my_node）的私有参数和话题
+    ros::NodeHandle nh("~");
 
     signal(SIGINT, mySigintHandler);
     ros::Duration(1.0).sleep();

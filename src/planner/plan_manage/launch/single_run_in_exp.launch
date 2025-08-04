@@ -6,7 +6,8 @@
     <arg name="map_size_x" value="100"/>
     <arg name="map_size_y" value="50"/>
     <arg name="map_size_z" value="3.0"/>
-    <arg name="odom_topic" value="/vins_fusion/imu_propagate"/>
+    <!-- <arg name="odom_topic" value="/vins_fusion/imu_propagate"/> -->
+    <arg name="odom_topic" value="/uav/odometry"/>
     
     <!-- main algorithm params -->
     <include file="$(find ego_planner)/launch/advanced_param_exp.xml">
@@ -19,19 +20,19 @@
         <!-- camera pose: transform of camera frame in the world frame -->
         <!-- depth topic: depth image, 640x480 by default -->
         <!-- don't set cloud_topic if you already set these ones! -->
-        <arg name="camera_pose_topic" value="nouse1"/>
+        <arg name="camera_pose_topic" value="/uav/camera_pose"/>
         <arg name="depth_topic" value="/camera/depth/image_rect_raw"/>
         <!-- topic of point cloud measurement, such as from LIDAR  -->
         <!-- don't set camera pose and depth, if you already set this one! -->
         <arg name="cloud_topic" value="nouse2"/>
         <!-- intrinsic params of the depth camera -->
-        <arg name="cx" value="323.3316345214844"/>
-        <arg name="cy" value="234.95498657226562"/>
-        <arg name="fx" value="384.39654541015625"/>
-        <arg name="fy" value="384.39654541015625"/>
+        <arg name="cx" value="323.86710844276956"/>
+        <arg name="cy" value="241.9863025074455"/>
+        <arg name="fx" value="388.4804656348142"/>
+        <arg name="fy" value="386.56175233247956"/>
         <!-- maximum velocity and acceleration the drone will reach -->
         <arg name="max_vel" value="0.5" />
-        <arg name="max_acc" value="6.0" />
+        <arg name="max_acc" value="1.0" />
         <!--always set to 1.5 times grater than sensing horizen-->
         <arg name="planning_horizon" value="6" />
         <arg name="use_distinctive_trajs" value="false" />
@@ -62,7 +63,7 @@
         <!-- <remap from="position_cmd" to="/setpoints_cmd"/> -->
         <remap from="~planning/bspline" to="drone_$(arg drone_id)_planning/bspline"/>
         <remap from="~fsm_exec_state" to ="/drone_$(arg drone_id)_fsm_exec_state"/>
-        <remap from="~odom_world" to="/drone_$(arg drone_id)_$(arg odom_topic)"/>
+        <remap from="~odom_world" to="$(arg odom_topic)"/>
         <param name="traj_server/time_forward" value="1.0" type="double"/>
     </node>
 </launch>

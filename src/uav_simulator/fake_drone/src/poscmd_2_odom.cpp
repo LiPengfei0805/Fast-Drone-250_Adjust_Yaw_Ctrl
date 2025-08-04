@@ -57,8 +57,6 @@ void pubOdom()
 	    odom.twist.twist.angular.x = _cmd.acceleration.x;
 	    odom.twist.twist.angular.y = _cmd.acceleration.y;
 	    odom.twist.twist.angular.z = _cmd.acceleration.z;
-
-		// ROS_WARN_THROTTLE(1, "odom_Pos has publish in poscmd_2_odom");
 	}
 	else
 	{
@@ -78,9 +76,6 @@ void pubOdom()
 	    odom.twist.twist.angular.x = 0.0;
 	    odom.twist.twist.angular.y = 0.0;
 	    odom.twist.twist.angular.z = 0.0;
-
-
-		// ROS_WARN_THROTTLE(1, "odom_Pos has publish in poscmd_2_odom");
 	}
 
     _odom_pub.publish(odom);

@@ -49,6 +49,7 @@
     <remap from="~odom_world" to="/drone_$(arg drone_id)_$(arg odometry_topic)"/>
     <remap from="~planning/bspline" to = "/drone_$(arg drone_id)_planning/bspline"/>
     <remap from="~fsm_exec_state" to = "/drone_$(arg drone_id)_fsm_exec_state"/>
+    <remap from="~position_cmd" to = "/drone_$(arg drone_id)_planning/pos_cmd"/> 
     <remap from="~planning/data_display" to = "/drone_$(arg drone_id)_planning/data_display"/>
     <remap from="~planning/broadcast_bspline_from_planner" to = "/broadcast_bspline"/>
     <remap from="~planning/broadcast_bspline_to_planner" to = "/broadcast_bspline"/>
@@ -121,7 +122,7 @@
     <param name="grid_map/virtual_ceil_height"   value="2.9"/>
     <param name="grid_map/visualization_truncate_height"   value="1.8"/>
     <param name="grid_map/show_occ_time"  value="false"/>
-    <param name="grid_map/pose_type"     value="2"/>  
+    <param name="grid_map/pose_type"     value="1"/>  
     <param name="grid_map/frame_id"      value="world"/>
 
   <!-- planner manager -->

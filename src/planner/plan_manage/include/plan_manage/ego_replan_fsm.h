@@ -20,9 +20,6 @@
 #include <plan_manage/planner_manager.h>
 #include <traj_utils/planning_visualization.h>
 
-// #include <mutex>
-// #include <thread>
-
 using std::vector;
 
 namespace ego_planner
@@ -70,6 +67,8 @@ namespace ego_planner
     bool have_trigger_, have_target_, have_odom_, have_new_target_, have_recv_pre_agent_;
     FSM_EXEC_STATE exec_state_;
     int continously_called_times_{0};
+    bool is_WAIT_TARGET;
+    bool is_WAIT_GOAL;
 
     Eigen::Vector3d odom_pos_, odom_vel_, odom_acc_; // odometry state
     Eigen::Quaterniond odom_orient_;
@@ -121,13 +120,6 @@ namespace ego_planner
 
     bool checkCollision();
     void publishSwarmTrajs(bool startup_pub);
-
-
-    // // 指令队列及线程同步
-    // std::deque<CommandInfo> command_deque_;
-    // std::mutex command_deque_mutex_;
-    // std::thread command_thread_;
-    // bool command_thread_running_;
 
   public:
     EGOReplanFSM(/* args */)

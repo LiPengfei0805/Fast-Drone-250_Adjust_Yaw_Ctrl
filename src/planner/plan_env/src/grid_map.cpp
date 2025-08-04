@@ -735,8 +735,6 @@ void GridMap::odomCallback(const nav_msgs::OdometryConstPtr &odom)
   md_.camera_pos_(1) = odom->pose.pose.position.y;
   md_.camera_pos_(2) = odom->pose.pose.position.z;
 
-  // ROS_WARN_THROTTLE(1.0, "In odomcallback: md_.camera_pos_(0) = %f", md_.camera_pos_(0));
-
   md_.has_odom_ = true;
 }
 
@@ -989,8 +987,6 @@ void GridMap::depthOdomCallback(const sensor_msgs::ImageConstPtr &img,
   md_.camera_pos_(1) = cam_T(1, 3);
   md_.camera_pos_(2) = cam_T(2, 3);
   md_.camera_r_m_ = cam_T.block<3, 3>(0, 0);
-
-  // ROS_WARN_THROTTLE(1.0, "In depthcallback: md_.camera_pos_(0) = %f", md_.camera_pos_(0));
 
   /* get depth image */
   cv_bridge::CvImagePtr cv_ptr;

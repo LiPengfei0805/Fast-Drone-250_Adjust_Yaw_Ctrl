@@ -38,7 +38,6 @@ public:
 		double K3;
 		bool accurate_thrust_model;
 		double hover_percentage;
-		// double hover_percentage_s
 	};
 
 	struct RCReverse
